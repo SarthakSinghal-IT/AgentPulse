@@ -1,0 +1,11 @@
+.data/
+.venv/
+.env
+__pycache__/
+*.py[cod]
+frontend/node_modules/
+frontend/dist/
+
+# Local source checkpoints
+.checkpoint/
+AgentPulse-*.bundle
