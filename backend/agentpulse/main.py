@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -20,15 +20,26 @@ from .read import WORKFLOWS, dataset, diagnose
 from .store import Event, db, ingest, initialize, rows
 
 Environment = Literal["demo", "local", "external"]
+from .store import sample_db
+from tempfile import TemporaryDirectory
+
 clients = set()
+sample_clients = set()
+
+def subscribers():
+    return sample_clients if sample_db.get() else clients
 
 async def publish(payload):
-    for queue in tuple(clients):
+    for queue in tuple(subscribers()):
         if queue.full():
             queue.get_nowait()
         queue.put_nowait(payload)
 
 demo = Demo(publish)
+sample_demo = Demo(publish)
+
+def simulator():
+    return sample_demo if sample_db.get() else demo
 local = Local(publish)
 
 @asynccontextmanager
@@ -44,7 +55,17 @@ async def lifespan(app):
         conn.execute("UPDATE executions SET status='failed',error_message='Process restarted during execution' WHERE environment='demo' AND status='running'")
         interrupt_stale(conn)
     seed()
-    yield
+    with TemporaryDirectory() as folder:
+        if hosted():
+            app.state.sample_path = str(Path(folder) / "sample.db")
+            token = sample_db.set(app.state.sample_path)
+            try:
+                initialize()
+                seed()
+            finally:
+                sample_db.reset(token)
+        yield
+        await sample_demo.stop()
     await local.cancel()
     await demo.stop()
 
@@ -53,6 +74,20 @@ app = FastAPI(title="AgentPulse", version="6.0", lifespan=lifespan)
 app.include_router(routes(publish))
 
 if hosted():
+    class SampleScope:
+        def __init__(self,app):
+            self.app = app
+
+        async def __call__(self,scope,receive,send):
+            if scope.get("path","").startswith("/sample/"):
+                token = sample_db.set(scope["app"].state.sample_path)
+                try:
+                    return await self.app(scope,receive,send)
+                finally:
+                    sample_db.reset(token)
+            return await self.app(scope,receive,send)
+
+    app.add_middleware(SampleScope)
     app.add_middleware(HostedAccess)
 else:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -269,35 +304,35 @@ class Launch(BaseModel):
 
 @app.post("/api/demo/launch", status_code=202)
 async def launch(body: Launch):
-    if demo.tasks or resetting.locked():
+    if simulator().tasks or resetting.locked():
         raise HTTPException(409, "Wait for the current demo workflow")
-    return {"trace_id": demo.launch(body.scenario, body.label)}
+    return {"trace_id": simulator().launch(body.scenario, REQUESTS[0] if sample_db.get() else body.label)}
 
 @app.post("/api/demo/inject")
 async def inject():
-    if not demo.tasks:
+    if not simulator().tasks:
         raise HTTPException(409, "Launch a workflow before injecting a failure")
-    run = next(iter(demo.tasks))
-    demo.injections.add(run)
+    run = next(iter(simulator().tasks))
+    simulator().injections.add(run)
     return {"trace_id": run}
 
 @app.post("/api/demo/retry/{trace_id}", status_code=202)
 async def retry(trace_id: str):
-    if demo.tasks or resetting.locked():
+    if simulator().tasks or resetting.locked():
         raise HTTPException(409, "Wait for the current demo workflow")
     with db() as conn:
         workflow = conn.execute("SELECT * FROM workflows WHERE id=? AND environment='demo' AND status='failed'", (trace_id,)).fetchone()
         failed = conn.execute("SELECT agent_id FROM executions WHERE trace_id=? AND status='failed' ORDER BY start_at DESC LIMIT 1", (trace_id,)).fetchone()
     if not workflow or not failed:
         raise HTTPException(404, "Failed demo trace not found")
-    return {"trace_id": demo.launch("success", workflow["label"], trace_id, failed["agent_id"])}
+    return {"trace_id": simulator().launch("success", workflow["label"], trace_id, failed["agent_id"])}
 
 resetting = asyncio.Lock()
 
 @app.post("/api/demo/reset")
 async def reset():
     async with resetting:
-        await demo.stop()
+        await simulator().stop()
         with db() as conn:
             for table in ("telemetry", "executions", "incidents", "workflows"):
                 conn.execute(f"DELETE FROM {table} WHERE environment='demo'")
@@ -421,7 +456,7 @@ async def stream(ws: WebSocket):
         return
     await ws.accept()
     queue = asyncio.Queue(maxsize=256)
-    clients.add(queue)
+    subscribers().add(queue)
     receive = asyncio.create_task(ws.receive_text())
     delivery = None
     try:
@@ -442,7 +477,7 @@ async def stream(ws: WebSocket):
     except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
         pass
     finally:
-        clients.discard(queue)
+        subscribers().discard(queue)
         pending = [task for task in (receive, delivery) if task is not None]
         for task in pending:
             task.cancel()
@@ -451,6 +486,29 @@ async def stream(ws: WebSocket):
         except asyncio.CancelledError:
             pass
 
+if hosted():
+    # Explicit endpoints only. Never dispatch public traffic to private operations.
+    for route, handler in (
+        ("dashboard",dashboard),("analytics",dashboard),("recovery",recovery),
+        ("traces",traces),("traces/{trace_id}",trace),("incidents",incidents),
+        ("agents",agents),("workflows",workflows)
+    ):
+        app.add_api_route("/sample/api/"+route,handler,methods=["GET"],include_in_schema=False)
+    for route, handler in (("launch",launch),("inject",inject),("retry/{trace_id}",retry),("reset",reset)):
+        app.add_api_route("/sample/api/demo/"+route,handler,methods=["POST"],include_in_schema=False)
+    app.add_api_route("/sample/api/incidents/{incident_id}",change_incident,methods=["PATCH"],include_in_schema=False)
+    app.add_api_websocket_route("/sample/ws",stream)
+
+    @app.post("/sample/api/copilot",include_in_schema=False)
+    async def sample_answer(body: Question):
+        if body.environment != "demo" or body.use_model:
+            raise HTTPException(403,"Simulation only")
+        return await copilot(body)
+
 dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if dist.is_dir():
+    @app.get("/console", include_in_schema=False)
+    def console():
+        return FileResponse(dist / "index.html")
+
     app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

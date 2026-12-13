@@ -91,10 +91,14 @@ CREATE INDEX IF NOT EXISTS incidents_environment_time ON incidents(environment, 
 CREATE INDEX IF NOT EXISTS workflows_environment_time ON workflows(environment, created_at);
 """
 
+from contextvars import ContextVar
+
+sample_db = ContextVar("sample_db", default=None)
+
 @contextmanager
 def db():
     default = ".data/gemini.db" if os.getenv("AGENTPULSE_PROVIDER","").strip().lower()=="gemini" else ".data/agentpulse.db"
-    path = Path(os.environ.get("AGENTPULSE_DB", default))
+    path = Path(sample_db.get() or os.environ.get("AGENTPULSE_DB", default))
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row

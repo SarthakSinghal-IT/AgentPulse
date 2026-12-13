@@ -1,4 +1,4 @@
-"""Protect the entire hosted ASGI surface, including static assets and WebSocket upgrades."""
+"""Keep the operator console private and allow the hosted sample workspace."""
 import base64
 import os
 import re
@@ -38,6 +38,11 @@ class HostedAccess:
         host_ok = headers.getlist("host") == [self.host]
         origin_ok = origins == ["https://" + self.host]
         basic = secrets.compare_digest(headers.get("authorization", "").encode(), self.auth)
+        if scope["path"].startswith("/sample/") and host_ok and (
+            (ws and origin_ok) or (not ws and (not origins or origin_ok)
+            and (scope["method"] in ("GET","HEAD") or headers.get("sec-fetch-site") != "cross-site"))
+        ):
+            return await self.app(scope, receive, send)
         if ws:
             cookie = conn.cookies.get("__Host-ap-ws", "")
             if not host_ok or not origin_ok or not (basic or secrets.compare_digest(cookie.encode(), self.ticket.encode())):
@@ -45,9 +50,14 @@ class HostedAccess:
             return await self.app(scope, receive, send)
         if not host_ok or (origins and not origin_ok) or headers.get("sec-fetch-site") == "cross-site" and scope["method"] not in ("GET","HEAD"):
             return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
+        path = scope["path"]
+        public = scope["method"] in ("GET", "HEAD") and (
+            path in ("/", "/index.html", "/api/runtime") or
+            re.fullmatch(r"/assets/[a-zA-Z0-9_.-]+\.(?:js|css)", path)
+        )
         # The dedicated ingestion route validates its own scoped Bearer key.
-        agent_post = scope["path"] == "/api/external/runs" and scope["method"] == "POST"
-        if not basic and not agent_post:
+        agent_post = path == "/api/external/runs" and scope["method"] == "POST"
+        if not public and not basic and not agent_post:
             return await PlainTextResponse("Authentication required", 401, headers={
                 "WWW-Authenticate": 'Basic realm="AgentPulse"', "Cache-Control": "no-store"
             })(scope, receive, send)
@@ -60,7 +70,7 @@ class HostedAccess:
                 out["X-Content-Type-Options"] = "nosniff"
                 out["X-Frame-Options"] = "DENY"
                 out["Referrer-Policy"] = "same-origin"
-                if scope["path"] in ("/", "/index.html", "/api/runtime"):
+                if basic and path in ("/console", "/api/runtime"):
                     out.append("Set-Cookie", f"__Host-ap-ws={self.ticket}; Path=/; Secure; HttpOnly; SameSite=Strict")
             await send(message)
         await self.app(scope, receive, secure)

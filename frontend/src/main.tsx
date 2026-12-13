@@ -1,3 +1,4 @@
+import {publicDemo} from './provider'
 import {gemini,hosted,loadProvider} from './provider'
 import {Brand,ThemeButton,pages,sections} from './navigation'
 import {currentGraph,streamMatches} from './evidence'
@@ -34,6 +35,7 @@ function App(){
   }
   useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light'},[dark])
   const [env,setEnv]=useState<Environment>(()=>{
+    if(publicDemo())return 'demo'
     const previous=sessionStorage.getItem('agentpulse-env')
     return previous==='local'||previous==='external'?previous:'demo'
   })
@@ -90,7 +92,8 @@ function App(){
   const reload=()=>refresh(n=>n+1)
   function go(key:string,id=''){location.hash=key+(id?'/'+encodeURIComponent(id):'');setDialog(null);setMobile(false)}
   function switchEnv(next:Environment,page=route.key,id=''){
-    sessionStorage.setItem('agentpulse-env',next)
+    if(publicDemo()&&next!=='demo')return
+    if(!publicDemo())sessionStorage.setItem('agentpulse-env',next)
     if(next!==env){setRuntime('');setPreview(undefined);setHealth(undefined);setData(undefined);setNotice('');setConnected(false);setEnv(next)}
     viewHistory('');setTopologyId('');go(page,id)
   }
@@ -134,7 +137,7 @@ function App(){
     let debounce:number
     let closed=false
     function connect(){
-      ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws')
+      ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+(publicDemo()?'/sample/ws':'/ws'))
       ws.onopen=()=>{if(!closed){setConnected(true);reload()}}
       ws.onmessage=message=>{
         const event=JSON.parse(message.data) as Event
@@ -227,14 +230,14 @@ function App(){
           return <a href={'#'+key} title={label} aria-label={label} key={key} className={route.key===key?'active':''} aria-current={route.key===key?'page':undefined} onClick={()=>setMobile(false)}><Icon name={key} size={17}/><span>{label}</span>{key==='incidents'&&!!incidents.length&&<b>{incidents.length}</b>}</a>
         })}
       </section>)}</nav>
-      <a className="sidebar-bottom" href="#settings"><span className="workspace-icon">AP</span><span>{hosted?'Hosted workspace':'Local workspace'}<small>AgentPulse v6</small></span><Icon name="right" size={14}/></a>
+      <a className="sidebar-bottom" href="#settings"><span className="workspace-icon">AP</span><span>{publicDemo()?'Public demo':hosted?'Hosted workspace':'Local workspace'}<small>AgentPulse v6</small></span><Icon name="right" size={14}/></a>
     </aside>
     <div className="workspace">
       <header className="topbar">
         <div className="crumb"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Icon name="panel" size={18}/></button><span className="crumb-root">{section}</span><Icon name="right" size={13}/><strong>{current[1]}</strong></div>
         <div className="top-actions">
           <button className="search-button control" aria-label="Global search and command palette" onClick={()=>{setQuery('');setDialog('search')}}><Icon name="search" size={16}/><span>Search workspace</span><kbd>⌘ K</kbd></button>
-          <label className="control environment"><Icon name="layers" size={15}/><select aria-label="Environment" value={env} onChange={e=>switchEnv(e.target.value as Environment)}><option value="demo">Simulation</option><option value="local">{gemini?'Cloud AI · Gemini':'Local AI'}</option><option value="external">External telemetry</option></select><Icon name="chevron" size={12}/></label>
+          <label className="control environment"><Icon name="layers" size={15}/><select aria-label="Environment" value={env} onChange={e=>switchEnv(e.target.value as Environment)}><option value="demo">Simulation</option>{!publicDemo()&&<><option value="local">{gemini?'Cloud AI · Gemini':'Local AI'}</option><option value="external">External telemetry</option></>}</select><Icon name="chevron" size={12}/></label>
           {theme}<span className="system-state"><Dot tone={error?'red':connected?'green':'amber'}/>{error?'Degraded':connected?'Connected':'Reconnecting'}</span>
           <button className="icon-button notification" aria-label="Notifications" onClick={()=>setDialog('notifications')}><Icon name="bell" size={18}/>{!!incidents.length&&<i/>}</button>
         </div>
@@ -262,7 +265,8 @@ function App(){
         </div></div>}
         {data&&route.key==='agents'&&<AgentList data={data}/>}
         {data&&route.key==='workflows'&&<Workflows data={data} inspect={id=>{setTopologyId(id);go('network')}}/>}
-        {route.key==='integrations'&&<Integrations inspect={id=>switchEnv('external','traces/search',id)}/>}
+        {publicDemo() && route.key==='integrations'&&<Panel title="Integrations" sub="Public simulation"><div className="detail-body">Explore simulated runs in <a href="#traces">Traces</a>. External telemetry and live models require <a href="/console#integrations">operator sign-in</a>.</div></Panel>}
+        {!publicDemo()&&route.key==='integrations'&&<Integrations inspect={id=>switchEnv('external','traces/search',id)}/>}
         {error&&<div className="error" role="alert">{error} <button className="link" onClick={reload}>Retry</button></div>}
         {!data&&!error&&<Panel title="Connecting to telemetry"><Empty>Loading workspace…</Empty></Panel>}
         {!!data?.inference?.legacy&&['overview','analytics'].includes(route.key)&&<p className="amber">{data.inference.legacy} historical runs hit the output limit. Success rates reflect recorded execution status only.</p>}

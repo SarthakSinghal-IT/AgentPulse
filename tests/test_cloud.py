@@ -135,15 +135,41 @@ class CloudApp(unittest.TestCase):
             return httpx.Response(429,text=os.environ["GEMINI_API_KEY"])
         return success()
 
+    def test_public_simulation_isolated(self):
+        public = "/sample/api"
+        res = self.c.get(public+"/dashboard?environment=demo")
+        self.assertEqual(res.status_code,200)
+        self.assertTrue(res.json()["workflows"])
+        private = self.c.get("/api/dashboard",headers=self.auth).json()
+        self.assertNotEqual(private["workflows"][0]["id"],res.json()["workflows"][0]["id"])
+        for path in ["/local/launch","/external/agents","/telemetry"]:
+            self.assertIn(self.c.post(public+path,json={}).status_code,(404,405))
+        self.assertEqual(self.c.post(public+"/copilot",json={"question":"test","use_model":True}).status_code,403)
+        with self.c.websocket_connect("/sample/ws",headers={"host":self.host,"origin":self.origin}) as ws:
+            self.assertEqual(ws.receive_json()["event_type"],"connected")
+            self.assertTrue(self.c.post(public+"/demo/launch",json={"label":"private text"}).json()["trace_id"])
+            self.assertEqual(ws.receive_json()["environment"],"demo")
+        self.assertNotIn("private text",self.c.get(public+"/dashboard").text)
+
     def test_hosted_http_and_socket_guards(self):
         self.assertEqual(self.c.get("/healthz").json(),{"ok":True})
-        for path in ["/","/index.html","/assets/file.js","/docs","/openapi.json","/api/health","/api/dashboard","/api/runtime"]:
+        for path in ["/console","/docs","/openapi.json","/api/health","/api/dashboard","/api/local/health"]:
             self.assertEqual(self.c.get(path).status_code,401)
         self.assertEqual(self.c.post("/api/local/launch",headers=self.auth|{"origin":"https://other.example"}).status_code,403)
         self.assertEqual(self.c.get("/api/runtime",headers=self.auth|{"host":"other.example"}).status_code,403)
         for headers in [{"origin":self.origin}, self.auth, self.auth|{"origin":"https://other.example"}]:
             with self.assertRaises(WebSocketDisconnect), self.c.websocket_connect("/ws",headers=headers|{"host":self.host}):
                 self.fail("Unauthenticated or cross-origin socket accepted")
+        public=self.c.get("/api/runtime")
+        self.assertEqual(public.json(),{"provider":"gemini","hosted":True})
+        self.assertNotIn("set-cookie",public.headers)
+        self.assertEqual(self.c.post("/api/local/launch",json={}).status_code,401)
+        if self.module.dist.is_dir():
+            for path in ["/","/index.html",*("/assets/"+p.name for p in (self.module.dist/"assets").glob("index-*"))]:
+                page=self.c.get(path)
+                self.assertEqual(page.status_code,200)
+                self.assertNotIn("set-cookie",page.headers)
+            self.assertEqual(self.c.get("/console",headers=self.auth).status_code,200)
         info=self.c.get("/api/runtime",headers=self.auth)
         self.assertEqual(info.json(),{"provider":"gemini","hosted":True})
         self.assertTrue(all(k in info.headers["set-cookie"] for k in ("HttpOnly","Secure","SameSite=Strict")))

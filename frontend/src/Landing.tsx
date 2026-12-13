@@ -1,3 +1,4 @@
+import {publicDemo} from './provider'
 import {gemini} from './provider'
 import {useState} from 'react'
 import {Brand,ThemeButton} from './navigation'
@@ -20,12 +21,12 @@ export function Landing({dark,toggle,demo}:{dark:boolean;toggle:()=>void;demo:()
   const [index,select]=useState(3)
   const jump=(id:string)=>document.getElementById(id)?.scrollIntoView()
   return <div className="site">
-    <header><Brand/><nav><button onClick={()=>jump('method')}>How it works</button><button onClick={()=>jump('developers')}>Developers</button><a href="/docs">API docs ↗</a></nav>
+    <header><Brand/><nav><button onClick={()=>jump('method')}>How it works</button><button onClick={()=>jump('developers')}>Developers</button>{publicDemo()?<a href="/console#overview">Operator sign-in</a>:<a href="/docs">API docs ↗</a>}</nav>
       <div className="actions"><ThemeButton dark={dark} toggle={toggle}/><a className="control" href="#overview">Open console <Icon name="arrow" size={15}/></a></div>
     </header>
     <main>
       <section className="hero">
-        <div className="eyebrow"><span className="mark-bars">▰▰▰</span> {gemini?'Gemini cloud workflows':'Local-first agent infrastructure'}</div>
+        <div className="eyebrow"><span className="mark-bars">▰▰▰</span> {publicDemo()?'Interactive simulation':gemini?'Gemini cloud workflows':'Local-first agent infrastructure'}</div>
         <h1>When AI agents fail,<br/>don’t <em>start over.</em></h1>
         <p>AgentPulse helps developers observe, investigate and selectively recover multi-agent AI workflows with real execution evidence.</p>
         <div className="actions"><a href="#overview" className="primary">Launch AgentPulse <Icon name="arrow"/></a>

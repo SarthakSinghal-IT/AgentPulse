@@ -11,3 +11,5 @@ export async function loadProvider(){
   gemini=data.provider==='gemini'
   hosted=data.hosted===true
 }
+
+export function publicDemo(){return hosted && location.pathname!=='/console'}
