@@ -14,7 +14,7 @@ export function download(name:string,type:string,content:string){
 
 export function reportText(trace:Trace,text:string){
   const last=trace.spans.at(-1)!
-  return ['# AgentPulse · Local AI report','','Generated output · task fulfillment unvalidated','', 'Workflow: '+last.workflow_id,'Trace: '+last.trace_id,
+  return [trace.workflow?.scenario==='gemini'?'# AgentPulse · Google Gemini cloud report':'# AgentPulse · Local AI report','','Generated output · task fulfillment unvalidated','', 'Workflow: '+last.workflow_id,'Trace: '+last.trace_id,
     'Started: '+trace.spans[0].start_at,'Completed: '+last.end_at,'','---','',text,''].join('\n')
 }
 

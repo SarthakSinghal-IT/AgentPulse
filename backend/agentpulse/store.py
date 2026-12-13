@@ -17,14 +17,17 @@ AGENTS = {
     "reporting": ("Reporting", "Final synthesis"),
 }
 CAUSES = {
-    "truncated": ("Ollama reached its output limit.", "Shorten the task or increase AGENTPULSE_MAX_TOKENS and restart before retrying."),
+    "rate_limit": ("Gemini quota exhausted.", "Check the project quota and wait before selective retry."),
+    "credentials": ("Gemini access unavailable.", "Check the server API key and project permissions."),
+    "blocked": ("Gemini declined generation.", "Review the task and supplied context before a new run."),
+    "truncated": ("The model reached its output limit.", "Shorten the task or increase AGENTPULSE_MAX_TOKENS and restart before retrying."),
     "injected_timeout": ("Controlled timeout demonstration. No real deadline expired.", "Resume at the selected step."),
     "injected_execution": ("Controlled execution failure.", "Retry to reuse valid upstream work."),
     "injected": ("Controlled failure injection.", "Retry to reuse completed upstream outputs."),
     "offline": ("Local connection interrupted.", "Start Ollama on loopback and retry."),
     "missing_model": ("Selected model unavailable.", "Check ollama list and the configured model tag."),
     "provider": ("Local inference server error.", "Review Ollama logs before retrying."),
-    "restart": ("Backend stopped during execution.", "Check Ollama and resume this step."),
+    "restart": ("Backend stopped during execution.", "Check the inference provider and resume this step."),
     "execution": ("The agent returned an execution error.", "Inspect the span inputs and retry the execution."),
     "timeout": ("The agent exceeded its execution deadline.", "Check downstream latency and retry with a bounded workload."),
     "dependency": ("An upstream dependency failed.", "Restore the upstream dependency before retrying."),
@@ -89,7 +92,8 @@ CREATE INDEX IF NOT EXISTS workflows_environment_time ON workflows(environment, 
 
 @contextmanager
 def db():
-    path = Path(os.environ.get("AGENTPULSE_DB", ".data/agentpulse.db"))
+    default = ".data/gemini.db" if os.getenv("AGENTPULSE_PROVIDER","").strip().lower()=="gemini" else ".data/agentpulse.db"
+    path = Path(os.environ.get("AGENTPULSE_DB", default))
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
@@ -148,7 +152,11 @@ def ingest(conn, event):
         if not isinstance(category, str) or category not in CAUSES:
             category = "execution"
         cause, action = CAUSES[category]
-        if event.environment == "local" and category == "invalid_output":
+        if event.environment == "local" and event.metadata.get("provider") == "gemini":
+            if category in ("invalid_output", "offline", "provider", "missing_model"):
+                cause = event.error_message or "Gemini request failed."
+                action = "Check Gemini availability, model and configuration before selective retry."
+        elif event.environment == "local" and category == "invalid_output":
             cause, action = "Invalid or incomplete Ollama stream.", "Check model compatibility and retry."
         conn.execute("INSERT OR IGNORE INTO incidents VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                      (f"{event.trace_id}:{event.span_id}:{category}", event.trace_id, event.span_id,

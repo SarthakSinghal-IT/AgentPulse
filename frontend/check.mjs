@@ -92,4 +92,14 @@ try {
   console.log('Fault controls, Markdown, incomplete warnings, exports and comparison checks passed')
   console.log('Local output escaping, reuse, recovery and inference readouts passed')
   console.log('Timing, hierarchy, packets, failure, grouping and showcase readout passed')
+  const provider=await load('provider.ts')
+  globalThis.location={protocol:'https:'}
+  globalThis.fetch=async()=>({ok:true,json:async()=>({provider:'gemini',hosted:true})})
+  await provider.loadProvider()
+  assert.equal(provider.hosted,true)
+  const cloud=render(h(Composer,{health:{model:'gemini-3.1-flash-lite',status:'ready'}}))
+  assert.match(cloud,/Run on Gemini/)
+  assert.match(cloud,/Google receives/)
+  assert.doesNotMatch(cloud,/Run locally/)
+  console.log('Hosted Gemini disclosure and launcher passed')
 } finally { await server.close() }

@@ -1,3 +1,4 @@
+import {gemini} from './provider'
 import {AgentList,Workflows,outcome} from './Workspace'
 import {Recovery} from './Recovery'
 import {incidentGroups} from './evidence'
@@ -30,7 +31,7 @@ export function Overview({data,open,live,minutes,revision,launch}:{launch:()=>vo
   const metrics=[
     ['total','Agent spans',number(m.total)],['success_rate','Span success',m.success+m.failed?m.success_rate.toFixed(1)+'%':'—'],
     ['latency','Mean latency',elapsed(data.p50===null?null:m.latency)],['tokens','Reported tokens',compact(m.tokens)],
-    ['cost',data.inference?'External API':'Estimated cost',money(m.cost)]
+    ['cost',gemini&&data.inference?'Provider':data.inference?'External API':'Estimated cost',gemini&&data.inference?'Gemini':money(m.cost)]
   ] as const
   const outcomes=['success','failed','running','incomplete','cancelled'].map(s=>({s,n:runs.filter(w=>outcome(w)===s).length})).filter(v=>v.n)
   return <>
@@ -43,7 +44,7 @@ export function Overview({data,open,live,minutes,revision,launch}:{launch:()=>vo
     <Recovery env={data.environment} minutes={minutes} revision={revision} compact/>
     <section className="headline" aria-label="Span metrics">{metrics.map(([key,label,value])=>{
       const prior=data.previous?.[key]
-      const diff=prior&&m.success+m.failed?100*(m[key]-prior)/prior:null
+      const diff=gemini&&data.inference&&key==='cost'?null:prior&&m.success+m.failed?100*(m[key]-prior)/prior:null
       return <div key={key}><small>{label}</small><b>{key==='total'?<Count value={m.total} format={v=>number(Math.round(v))}/>:value}</b>
         {(key==='tokens'||key==='cost'||key==='total')&&<Spark values={data.series.map(b=>key==='total'?b.success+b.failed:b[key])}/>}
         {diff!=null?<small>{diff>0?'+':''}{diff.toFixed(1)}% vs prior</small>:null}

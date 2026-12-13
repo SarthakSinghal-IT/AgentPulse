@@ -1,3 +1,4 @@
+import {gemini,hosted} from './provider'
 import {useState} from 'react'
 import {elapsed,fullTime,number,title,type Data,type Workflow} from './model'
 import {Copy,Badge,Empty,Icon,Panel} from './ui'
@@ -46,11 +47,11 @@ export function Workflows({data,inspect}:{data:Data;inspect?:(id:string)=>void})
 
 export function Integrations(){
   return <div className="integrations">
-    <Panel title="Ollama" sub="Local AI · loopback only" action={<a href="/api/local/health" className="link">Check model →</a>}>
+    {gemini?<Panel title="Google Gemini" sub="Cloud inference · server credentials" action={<a href="/api/local/health" className="link">Check configuration →</a>}><div className="inset">The server streams responses from Google. A configured key does not guarantee quota. Use non-sensitive data and export results before the instance sleeps.</div></Panel>:<Panel title="Ollama" sub="Local AI · loopback only" action={<a href="/api/local/health" className="link">Check model →</a>}>
       <div className="inset"><p>Start Ollama, install the model and select Local AI in the environment menu.</p><Copy value="ollama pull qwen3:4b" label="model command"/><pre>ollama pull qwen3:4b{'\n'}ollama list</pre>Use AGENTPULSE_MODEL in .env to choose another installed local tag. Restart AgentPulse after changing it.</div>
-    </Panel>
+    </Panel>}
     <Panel title="Python SDK" sub="External telemetry · HTTP" action={<a href="/docs" className="link">API reference →</a>}>
-      <div className="inset"><p>Run the example from the project root. Switch to External telemetry and inspect the new events in Traces.</p><Copy value="python3 -m scripts.send_telemetry" label="example command"/><pre>python3 -m scripts.send_telemetry</pre><dl><dt>Ingest</dt><dd>POST {location.origin}/api/telemetry</dd><dt>Stream</dt><dd>{location.protocol==='https:'?'wss':'ws'}://{location.host}/ws</dd></dl></div>
+      <div className="inset"><p>{hosted?'Send HTTPS requests with Basic authentication. The local example targets loopback.':'Run the example from the project root.'} Switch to External telemetry and inspect the new events in Traces.</p><Copy value="python3 -m scripts.send_telemetry" label="example command"/><pre>python3 -m scripts.send_telemetry</pre><dl><dt>Ingest</dt><dd>POST {location.origin}/api/telemetry</dd><dt>Stream</dt><dd>{location.protocol==='https:'?'wss':'ws'}://{location.host}/ws</dd></dl></div>
     </Panel>
   </div>
 }

@@ -1,3 +1,4 @@
+import {gemini} from './provider'
 import {recoveryQuestion,recoveryFallback} from './recoveryEvidence'
 import {LocalAnalytics} from './Local'
 import {Signals} from './Signals'
@@ -182,8 +183,8 @@ export function Copilot({env,minutes,traceId,diagnostic,workflows}:{workflows:Da
   }
   useEffect(()=>{if(diagnostic&&traceId)void ask(questions[0])},[diagnostic])
   function submit(e:FormEvent){e.preventDefault();setInput('');void ask(input)}
-  return <Panel title="Diagnostic assistant" sub={useModel?'Local model selects verified findings':'Deterministic rules · stored telemetry'} action={<select aria-label="Workflow context" className="control" value={context} disabled={pending} onChange={e=>select(e.target.value)}><option value="">All workflows in range</option>{context&&!workflows.some(w=>w.trace_id===context)&&<option value={context}>{context}</option>}{workflows.map(w=><option key={w.id} value={w.trace_id}>{w.label} · {w.trace_id}</option>)}</select>} className="copilot-panel">
-    <label className="model-choice"><input type="checkbox" disabled={pending} checked={useModel} onChange={e=>toggle(e.target.checked)}/> Use Ollama to analyze evidence · deterministic fallback</label>
+  return <Panel title="Diagnostic assistant" sub={useModel?(gemini?'Gemini selects verified findings':'Local model selects verified findings'):'Deterministic rules · stored telemetry'} action={<select aria-label="Workflow context" className="control" value={context} disabled={pending} onChange={e=>select(e.target.value)}><option value="">All workflows in range</option>{context&&!workflows.some(w=>w.trace_id===context)&&<option value={context}>{context}</option>}{workflows.map(w=><option key={w.id} value={w.trace_id}>{w.label} · {w.trace_id}</option>)}</select>} className="copilot-panel">
+    <label className="model-choice"><input type="checkbox" disabled={pending} checked={useModel} onChange={e=>toggle(e.target.checked)}/> Use {gemini?'Gemini · sends your question and findings to Google':'Ollama to analyze evidence'} · deterministic fallback</label>
     <div className="chat" aria-busy={pending} role="log" aria-label="Diagnostic history">{messages.length?messages.map((m,i)=><div className="exchange" key={i}><p className="question">{m.question}</p><p className="answer"><Icon name="copilot" size={18}/><span>{m.answer||'Analyzing telemetry…'}</span></p>
       {m.answer&&<Copy value={m.answer} label="response"/>}
       {m.metrics&&<div className="evidence">

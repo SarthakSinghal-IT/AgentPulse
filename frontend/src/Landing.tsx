@@ -1,3 +1,4 @@
+import {gemini} from './provider'
 import {useState} from 'react'
 import {Brand,ThemeButton} from './navigation'
 import {Icon} from './ui'
@@ -24,7 +25,7 @@ export function Landing({dark,toggle,demo}:{dark:boolean;toggle:()=>void;demo:()
     </header>
     <main>
       <section className="hero">
-        <div className="eyebrow"><span className="mark-bars">▰▰▰</span> Local-first agent infrastructure</div>
+        <div className="eyebrow"><span className="mark-bars">▰▰▰</span> {gemini?'Gemini cloud workflows':'Local-first agent infrastructure'}</div>
         <h1>When AI agents fail,<br/>don’t <em>start over.</em></h1>
         <p>AgentPulse helps developers observe, investigate and selectively recover multi-agent AI workflows with real execution evidence.</p>
         <div className="actions"><a href="#overview" className="primary">Launch AgentPulse <Icon name="arrow"/></a>
@@ -54,12 +55,12 @@ export function Landing({dark,toggle,demo}:{dark:boolean;toggle:()=>void;demo:()
         ].map(([n,h,p])=><div key={n}><small>{n}</small><h3>{h}</h3><p>{p}</p></div>)}
       </section>
       <section id="developers" className="developer">
-        <div><div className="eyebrow">For developers</div><h2>Run on your machine.</h2>
-          <p>Six roles share a single local Qwen model through Ollama. FastAPI commits spans to SQLite and delivers live events to React over WebSocket.</p>
+        <div><div className="eyebrow">For developers</div><h2>{gemini?'Run with Google Gemini.':'Run on your machine.'}</h2>
+          <p>{gemini?'Six agents use Google Gemini sequentially. Only submit non-sensitive tasks.':'Six roles share a single local Qwen model through Ollama.'} FastAPI commits spans to SQLite and delivers live events to React over WebSocket.</p>
           <p>Already have agents? Send external telemetry through the Python SDK and inspect the traces in their own environment.</p>
           <a href="#integrations" className="link">View integrations →</a>
         </div>
-        <pre><span># From the AgentPulse repository</span>{'\n'}ollama pull qwen3:4b{'\n'}sh scripts/start.sh{'\n\n'}<span># In a second terminal</span>{'\n'}python3 -m scripts.send_telemetry</pre>
+        {gemini?<pre>Cloud AI · Gemini{'\n'}Choose Cloud AI → Agent Network → New workflow{'\n'}Export reports before the instance restarts.</pre>:<pre><span># From the AgentPulse repository</span>{'\n'}ollama pull qwen3:4b{'\n'}sh scripts/start.sh{'\n\n'}<span># In a second terminal</span>{'\n'}python3 -m scripts.send_telemetry</pre>}
       </section>
     </main>
     <footer><Brand/><a href="#overview">Launch AgentPulse ↗</a></footer>

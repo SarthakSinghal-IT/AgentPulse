@@ -1,12 +1,14 @@
-"""Sequential local workflow runner. Only committed spans may supply a handoff."""
+"""Sequential managed workflow runner. Only committed spans may supply a handoff."""
 import asyncio
 import json
+import os
 from time import perf_counter
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from .answers import answer
+from .gemini import Gemini
 from .ollama import InferenceError, Ollama
 from .store import AGENTS, Event, db, ingest, now, rows
 
@@ -36,7 +38,7 @@ def resume(conn, original):
         SELECT l.*,w.status FROM local_runs l JOIN workflows w ON w.id=l.trace_id WHERE trace_id=?
     """, (original,)).fetchone()
     if not source or source["status"] != "failed":
-        raise HTTPException(409, "Select a failed Local AI workflow.")
+        raise HTTPException(409, "Select a failed managed workflow.")
     refs = json.loads(source["reused"])
     for row in rows(conn, "SELECT * FROM executions WHERE trace_id=? AND environment='local'", (original,)):
         if row["status"] == "success":
@@ -73,7 +75,10 @@ def interrupt_stale(conn):
 class Local:
     def __init__(self, publish):
         self.publish = publish
-        self.client = Ollama()
+        provider = os.getenv("AGENTPULSE_PROVIDER", "ollama").strip().lower()
+        if provider not in ("ollama", "gemini"):
+            raise RuntimeError("AGENTPULSE_PROVIDER must be ollama or gemini.")
+        self.client = Gemini() if provider == "gemini" else Ollama()
         self.task = self.request = self.active = self.preview = None
         self.diagnosing = False
 
@@ -92,7 +97,7 @@ class Local:
                                                 metadata={"from": prior, "source": refs.get(prior, run)})))
         payload = {"task": objective, "upstream": {k: v["text"][:850] for k, v in outputs.items()}}
         messages.append(ingest(conn, event(run, agent, "start", parent=parent,
-                                            metadata={"input": payload, "model": self.client.model})))
+                                            metadata={"input": payload, "model": self.client.model, "provider": self.client.provider})))
         return payload, parent, messages
 
     async def launch(self, objective="", original=None, key=None, failure=None):
@@ -105,14 +110,14 @@ class Local:
                         raise HTTPException(409, "Request ID already used.")
                     return prior["trace_id"]
             if self.busy:
-                raise HTTPException(409, "Local inference is already in use.")
+                raise HTTPException(409, "Inference is already in use.")
             refs, outputs = {}, {}
             if original:
                 objective, refs, outputs = resume(conn, original)
             run = uuid4().hex[:16]
             agent = ORDER[len(outputs)]
             conn.execute("INSERT INTO workflows VALUES (?,?,?,?,?,?,?,?)",
-                         (run, objective[:90], "ollama", "local", now(), "running", original, agent if original else None))
+                         (run, objective[:90], self.client.provider, "local", now(), "running", original, agent if original else None))
             conn.execute("INSERT INTO local_runs VALUES (?,?,?,?,?)",
                          (run, objective, self.client.model, key, json.dumps(refs)))
             if failure:
@@ -179,11 +184,11 @@ class Local:
                     stats = getattr(exc, "stats", stats)
                     status, error, category = "failed", str(exc), exc.category
                 except Exception:
-                    status, error, category = "failed", "Unexpected local inference error.", "execution"
+                    status, error, category = "failed", "Unexpected inference error.", "execution"
                 self.request = None
                 elapsed = round((perf_counter()-start)*1000)
                 self.preview = None
-                metadata = {"output": output, "category": category, "model": self.client.model, **stats}
+                metadata = {"provider": self.client.provider, "output": output, "category": category, "model": self.client.model, **stats}
                 if output is None:
                     metadata.pop("output")
                 finish = event(run, agent, "finish", status, parent=parent, duration_ms=elapsed,

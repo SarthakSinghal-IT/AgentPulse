@@ -6,6 +6,45 @@ AgentPulse is a local observability and recovery console for six sequential AI a
 
 [Design system](docs/DESIGN.md) · [Architecture](docs/ARCHITECTURE.md) · [90-second pitch and three-minute demo](docs/DEMO.md) · [Judge Q&A](docs/JUDGES.md)
 
+## Hosted demo on Render Free
+
+Use the repository root and select **cloud-deploy** when connecting this branch in Render. Use [render.yaml](render.yaml) as a Blueprint, or create a single Python web service on **Free** with automatic deploys off. Keep the default onrender.com hostname. No additional services or persistent disks are needed.
+
+**Build**
+
+```sh
+python -m pip install -r backend/requirements.txt && npm --prefix frontend ci --include=dev && npm --prefix frontend run build
+```
+
+**Start**
+
+```sh
+sh scripts/render-start.sh
+```
+
+| Render environment variable | Setting |
+|---|---|
+| AGENTPULSE_PROVIDER | gemini |
+| GEMINI_MODEL | gemini-3.1-flash-lite |
+| GEMINI_API_KEY | Secret from a [Google AI Studio](https://aistudio.google.com/apikey) project with billing disabled. Restrict it to the Gemini API. |
+| AGENTPULSE_PASSWORD | Separate secret. Generate a unique random password of 32 printable ASCII characters. Minimum 16. |
+| AGENTPULSE_TIMEOUT | 120 seconds per agent |
+| AGENTPULSE_MAX_TOKENS | 1024 per agent |
+| PYTHON_VERSION / NODE_VERSION | 3.14.2 / 24.22.0 |
+
+Set secrets directly in Render. Keep them out of Git, build commands, URLs, browser configuration and VITE_ variables. Render supplies PORT and RENDER_EXTERNAL_HOSTNAME. The start script enables hosted mode and runs one Uvicorn worker on 0.0.0.0. FastAPI serves the built UI, API and WebSocket on the same origin. Keep one worker because workflow locks, subscriptions and socket credentials are process-local.
+
+1. Set the health check to **/healthz**. This public liveness probe makes no inference requests. Startup checks credential configuration. Only an actual workflow confirms Google access and quota.
+2. Open the HTTPS service URL. Sign in with HTTP Basic username **agentpulse** and the configured password. All operators share access to all traces and actions. External clients must also send Basic authentication over HTTPS, including for POST /api/telemetry. The local SDK example below assumes loopback.
+3. Confirm the socket connects over WSS. The server checks the exact HTTPS origin and issues a secure, HTTP-only socket cookie after sign-in. Refresh after a restart if needed. Rotate the shared password and restart the service to revoke access.
+4. Select **Cloud AI · Gemini**. Run a non-sensitive task with an injected Coding error. Check the incident, select retry, confirm three upstream outputs were reused and inspect the report and trace. Verify Simulation separately.
+
+**Limits and privacy.** Google receives task context, upstream outputs and any evidence submitted for model-assisted Copilot. [Free-tier data may be used for product improvement](https://ai.google.dev/gemini-api/docs/pricing). A normal workflow makes six sequential requests. Injected failures occur after generation. Retries and assisted diagnosis consume additional quota. On 429, check [project limits](https://ai.google.dev/gemini-api/docs/rate-limits) and wait before manually retrying. There is no automatic provider switch. Usage comes from cumulative provider reports. Output counts include reported thinking tokens. Missing counts remain unavailable. Truncated results are withheld.
+
+[Render Free](https://render.com/docs/free) can sleep after 15 minutes of inactivity and take time to wake. SQLite history, incidents and reusable outputs can disappear on sleep, restart or redeploy. Export evidence before leaving the session. Exports are for review and do not restore server state.
+
+For local use, keep AGENTPULSE_PROVIDER unset or set it to ollama and follow the instructions below. Gemini defaults to .data/gemini.db and Ollama to .data/agentpulse.db. Leave AGENTPULSE_DB unset or assign distinct paths per provider. The existing /api/local routes and local environment identifier remain compatible. GET /api/runtime identifies the configured provider.
+
 ## Quick start
 
 Use Python 3.11+, Node.js 20+, npm and a current Ollama installation. On macOS, open the Ollama app or start one loopback server with `OLLAMA_HOST=127.0.0.1:11434 ollama serve`. From the repository root:

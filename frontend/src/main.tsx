@@ -1,3 +1,4 @@
+import {gemini,hosted,loadProvider} from './provider'
 import {Brand,ThemeButton,pages,sections} from './navigation'
 import {currentGraph,streamMatches} from './evidence'
 import {AgentList,Workflows,Integrations} from './Workspace'
@@ -161,7 +162,7 @@ function App(){
         }
       }
       ws.onerror=()=>ws?.close()
-      ws.onclose=()=>{if(!closed){setConnected(false);timer=window.setTimeout(connect,1200)}}
+      ws.onclose=()=>{if(!closed){setConnected(false);timer=window.setTimeout(async()=>{if(hosted)await loadProvider().catch(()=>{});if(!closed)connect()},1800)}}
     }
     connect()
     let polls=0
@@ -192,7 +193,7 @@ function App(){
     finally{setPending(false)}
   }
   async function create(task:string,request_id:string,failure?:Failure){
-    const result=await action('/local/launch','Local workflow submitted',{task,request_id,failure})
+    const result=await action('/local/launch',gemini?'Gemini workflow submitted':'Local workflow submitted',{task,request_id,failure})
     if(result?.trace_id){viewHistory('');setRuntime(result.trace_id);setTopologyId(result.trace_id);go('network',show?'showcase':'')}
     else setDialog(null)
   }
@@ -226,26 +227,26 @@ function App(){
           return <a href={'#'+key} title={label} aria-label={label} key={key} className={route.key===key?'active':''} aria-current={route.key===key?'page':undefined} onClick={()=>setMobile(false)}><Icon name={key} size={17}/><span>{label}</span>{key==='incidents'&&!!incidents.length&&<b>{incidents.length}</b>}</a>
         })}
       </section>)}</nav>
-      <a className="sidebar-bottom" href="#settings"><span className="workspace-icon">AP</span><span>Local workspace<small>AgentPulse v6</small></span><Icon name="right" size={14}/></a>
+      <a className="sidebar-bottom" href="#settings"><span className="workspace-icon">AP</span><span>{hosted?'Hosted workspace':'Local workspace'}<small>AgentPulse v6</small></span><Icon name="right" size={14}/></a>
     </aside>
     <div className="workspace">
       <header className="topbar">
         <div className="crumb"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Icon name="panel" size={18}/></button><span className="crumb-root">{section}</span><Icon name="right" size={13}/><strong>{current[1]}</strong></div>
         <div className="top-actions">
           <button className="search-button control" aria-label="Global search and command palette" onClick={()=>{setQuery('');setDialog('search')}}><Icon name="search" size={16}/><span>Search workspace</span><kbd>⌘ K</kbd></button>
-          <label className="control environment"><Icon name="layers" size={15}/><select aria-label="Environment" value={env} onChange={e=>switchEnv(e.target.value as Environment)}><option value="demo">Simulation</option><option value="local">Local AI</option><option value="external">External telemetry</option></select><Icon name="chevron" size={12}/></label>
+          <label className="control environment"><Icon name="layers" size={15}/><select aria-label="Environment" value={env} onChange={e=>switchEnv(e.target.value as Environment)}><option value="demo">Simulation</option><option value="local">{gemini?'Cloud AI · Gemini':'Local AI'}</option><option value="external">External telemetry</option></select><Icon name="chevron" size={12}/></label>
           {theme}<span className="system-state"><Dot tone={error?'red':connected?'green':'amber'}/>{error?'Degraded':connected?'Connected':'Reconnecting'}</span>
           <button className="icon-button notification" aria-label="Notifications" onClick={()=>setDialog('notifications')}><Icon name="bell" size={18}/>{!!incidents.length&&<i/>}</button>
         </div>
       </header>
       <main id="content" key={env+route.key}>
         {legacy&&<div className="error" role="alert">Backend version mismatch. Stop the existing server and run sh scripts/start.sh for V6 evidence.</div>}
-        <div className="page-head"><div><div className="page-context"><span className="context-icon"><Icon name={route.key==='overview'?'pulse':route.key} size={15}/></span><span>{local?'LOCAL AI · OLLAMA':env==='demo'?'SIMULATION ENVIRONMENT':'EXTERNAL TELEMETRY'}</span></div><h1 tabIndex={-1}>{current[2]}</h1><p>{current[3]}</p></div>
+        <div className="page-head"><div><div className="page-context"><span className="context-icon"><Icon name={route.key==='overview'?'pulse':route.key} size={15}/></span><span>{local?(gemini?'CLOUD AI · GEMINI':'LOCAL AI · OLLAMA'):env==='demo'?'SIMULATION ENVIRONMENT':'EXTERNAL TELEMETRY'}</span></div><h1 tabIndex={-1}>{current[2]}</h1><p>{current[3]}</p></div>
         <div className="page-actions">{show?<button className="control" onClick={()=>{if(document.fullscreenElement)void document.exitFullscreen();go('network')}}>Exit showcase</button>:<button className="control" aria-label="Showcase" onClick={present}><Icon name="network"/> Showcase</button>}<span className="live-label"><Dot tone={connected?'green':'amber'}/>{connected?'Live':'Connecting'}</span>{!show&&!['settings','integrations','traces','incidents'].includes(route.key)&&<Range value={minutes} onChange={setMinutes}/>}{local&&<button className="primary" disabled={busy||pending} onClick={()=>setDialog('create')}><Icon name="play" size={15}/>New workflow</button>}{env==='demo'&&<button className="primary"  disabled={busy||pending} onClick={()=>void launch()}><Icon name="play" size={15}/> Launch Workflow</button>}</div></div>
         {local&&(show||busy||['workflows','network'].includes(route.key))&&<div className="demo-strip">
           <div className="demo-info"><span className="demo-icon"><Icon name="terminal"/></span><div>
-            <strong>{health?.model||'Ollama'} · {busy?'Executing':health?title(health.status):'Checking connection'}</strong>
-            <small>{health?.status==='missing_model'?'Install the configured model with ollama pull':health&&health.status!=='ready'?'Check the local Ollama service on port 11434':'Local inference · No external API charges'}</small>
+            <strong>{health?.model||(gemini?'Gemini':'Ollama')} · {busy?'Executing':health?gemini&&health.status==='ready'?'Configured':title(health.status):'Checking connection'}</strong>
+            <small>{gemini?'Google Gemini · prompts and outputs leave this workspace':health?.status==='missing_model'?'Install the configured model with ollama pull':health&&health.status!=='ready'?'Check the local Ollama service on port 11434':'Local inference · No external API charges'}</small>
           </div></div>
           {!active&&show&&<button className="control guide" disabled={pending||health?.status!=='ready'} onClick={()=>void create(guidedTask,crypto.randomUUID(),{agent:'coding',kind:'execution'})}><Icon name="bolt"/>Guided demo · fail Coding</button>}
           {active&&<div className="demo-actions">
@@ -291,7 +292,7 @@ function App(){
         {data&&route.key==='replay'&&<Replay key={env} id={route.id} env={env} revision={revision} data={data} pick={id=>go('replay',id)}/>}
         {route.key==='copilot'&&<Copilot workflows={data?.workflows||[]} key={env+route.id+minutes} env={env} minutes={minutes} traceId={route.id} diagnostic={diagnostic}/>}
         {route.key==='settings'&&<div className="readout panel"><Icon name="settings"/><strong>Appearance · {dark?'Dark':'Light'}</strong>{theme}</div>}
-        {route.key==='settings'&&<Panel title="Workspace settings" sub="Local AgentPulse instance"><div className="detail-body"><dl><dt>Console</dt><dd>AgentPulse V6 · {legacy?'Restart required':'Local workspace'}</dd><dt>Telemetry</dt><dd>{connected?'Streaming via WebSocket':'Reconnecting · polling available'}</dd><dt>Ingestion endpoint</dt><dd><code>{location.origin}/api/telemetry</code></dd><dt>Live stream</dt><dd><code>/ws</code></dd><dt>Storage</dt><dd>SQLite</dd><dt>Cost model</dt><dd>{local?'No external API charges · operating costs excluded':'Estimated USD · provider billing unavailable'}</dd><dt>API reference</dt><dd><a className="text-button" href="/docs">Open API documentation</a></dd></dl>{env==='demo'&&<button className="control danger" onClick={()=>setDialog('reset')}>Reset demo data</button>}</div></Panel>}
+        {route.key==='settings'&&<Panel title="Workspace settings" sub={hosted?'Hosted AgentPulse instance':'Local AgentPulse instance'}><div className="detail-body"><dl><dt>Console</dt><dd>AgentPulse V6 · {legacy?'Restart required':hosted?'Hosted workspace':'Local workspace'}</dd><dt>Telemetry</dt><dd>{connected?'Streaming via WebSocket':'Reconnecting · polling available'}</dd><dt>Ingestion endpoint</dt><dd><code>{location.origin}/api/telemetry</code></dd><dt>Live stream</dt><dd><code>/ws</code></dd><dt>Storage</dt><dd>{hosted?'SQLite · temporary storage, export before redeploying':'SQLite'}</dd><dt>Cost model</dt><dd>{local?(gemini?'Gemini billing and quota are managed by Google':'No external API charges · operating costs excluded'):'Estimated USD · provider billing unavailable'}</dd><dt>API reference</dt><dd><a className="text-button" href="/docs">Open API documentation</a></dd></dl>{env==='demo'&&<button className="control danger" onClick={()=>setDialog('reset')}>Reset demo data</button>}</div></Panel>}
       </main>
     </div>
     {notice&&<div className={'toast '+(actionFailed?'alert-toast':'')} role={actionFailed?'alert':'status'}><Icon name={actionFailed?'incidents':'check'} size={17}/>{notice}<button aria-label="Dismiss message" className="icon-button small" onClick={()=>setNotice('')}><Icon name="close" size={14}/></button></div>}
@@ -305,4 +306,8 @@ function App(){
     </dialog>
   </div>
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+const container=document.getElementById('root')!
+container.textContent='Connecting to AgentPulse…'
+loadProvider().then(()=>createRoot(container).render(<App/>)).catch(()=>{
+  container.textContent='Could not load the workspace configuration. Refresh to reconnect.'
+})

@@ -1,0 +1,64 @@
+"""Protect the entire hosted ASGI surface, including static assets and WebSocket upgrades."""
+import base64
+import os
+import re
+import secrets
+
+from starlette.requests import HTTPConnection
+from starlette.responses import PlainTextResponse
+
+
+def hosted():
+    return os.getenv("RENDER") == "true" or os.getenv("AGENTPULSE_HOSTED") == "1"
+
+
+class HostedAccess:
+    def __init__(self, app):
+        self.app = app
+        self.host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").lower()
+        password = os.getenv("AGENTPULSE_PASSWORD", "")
+        if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", self.host):
+            raise RuntimeError("Hosted mode requires RENDER_EXTERNAL_HOSTNAME.")
+        if len(password) < 16 or not password.isascii() or not password.isprintable():
+            raise RuntimeError("Set AGENTPULSE_PASSWORD to at least 16 printable ASCII characters.")
+        self.auth = b"Basic " + base64.b64encode(("agentpulse:" + password).encode())
+        # Browser WebSocket clients cannot set Authorization. Issue a random
+        # session-only credential after Basic auth and invalidate it on restart.
+        self.ticket = secrets.token_urlsafe(32)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        ws = scope["type"] == "websocket"
+        if not ws and scope["method"] in ("GET", "HEAD") and scope["path"] == "/healthz":
+            return await self.app(scope, receive, send)
+        conn = HTTPConnection(scope)
+        headers = conn.headers
+        origins = headers.getlist("origin")
+        host_ok = headers.getlist("host") == [self.host]
+        origin_ok = origins == ["https://" + self.host]
+        basic = secrets.compare_digest(headers.get("authorization", "").encode(), self.auth)
+        if ws:
+            cookie = conn.cookies.get("__Host-ap-ws", "")
+            if not host_ok or not origin_ok or not (basic or secrets.compare_digest(cookie.encode(), self.ticket.encode())):
+                return await send({"type": "websocket.close", "code": 1008})
+            return await self.app(scope, receive, send)
+        if not host_ok or (origins and not origin_ok) or headers.get("sec-fetch-site") == "cross-site" and scope["method"] not in ("GET","HEAD"):
+            return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
+        if not basic:
+            return await PlainTextResponse("Authentication required", 401, headers={
+                "WWW-Authenticate": 'Basic realm="AgentPulse"', "Cache-Control": "no-store"
+            })(scope, receive, send)
+
+        async def secure(message):
+            if message["type"] == "http.response.start":
+                from starlette.datastructures import MutableHeaders
+                out = MutableHeaders(scope=message)
+                out["Cache-Control"] = "private, no-store"
+                out["X-Content-Type-Options"] = "nosniff"
+                out["X-Frame-Options"] = "DENY"
+                out["Referrer-Policy"] = "same-origin"
+                if scope["path"] in ("/", "/index.html", "/api/runtime"):
+                    out.append("Set-Cookie", f"__Host-ap-ws={self.ticket}; Path=/; Secure; HttpOnly; SameSite=Strict")
+            await send(message)
+        await self.app(scope, receive, secure)

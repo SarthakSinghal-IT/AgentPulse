@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from .recovery import recoveries, attach_recoveries
 from .local import Local, interrupt_stale, ORDER
 from .ollama import InferenceError
+from .hosting import HostedAccess, hosted
 from .demo import Demo, REQUESTS, seed
 from .read import WORKFLOWS, dataset, diagnose
 from .store import Event, db, ingest, initialize, rows
@@ -31,8 +32,13 @@ local = Local(publish)
 
 @asynccontextmanager
 async def lifespan(app):
+    if hosted() and local.client.provider == "gemini":
+        await local.client.check()
     initialize()
     with db() as conn:
+        if conn.execute("SELECT 1 FROM workflows WHERE environment='local' AND scenario != ? LIMIT 1",
+                        (local.client.provider,)).fetchone():
+            raise RuntimeError("Choose a separate AGENTPULSE_DB for each inference provider.")
         conn.execute("UPDATE workflows SET status='failed' WHERE environment='demo' AND status='running'")
         conn.execute("UPDATE executions SET status='failed',error_message='Process restarted during execution' WHERE environment='demo' AND status='running'")
         interrupt_stale(conn)
@@ -43,7 +49,10 @@ async def lifespan(app):
 
 app = FastAPI(title="AgentPulse", version="6.0", lifespan=lifespan)
 
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+if hosted():
+    app.add_middleware(HostedAccess)
+else:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
 def same_origin(headers):
@@ -60,6 +69,16 @@ async def protect_local_actions(request, call_next):
     if request.url.path.startswith("/api/") or request.url.path == "/":
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    return {"ok": True}
+
+
+@app.get("/api/runtime")
+def runtime():
+    return {"provider": local.client.provider, "hosted": hosted()}
 
 
 @app.get("/api/health")
@@ -179,7 +198,7 @@ async def change_incident(incident_id: str, body: IncidentState):
 @app.post("/api/telemetry", status_code=202)
 async def telemetry(event: Event):
     if event.status == "cancelled":
-        raise HTTPException(422, "Cancellation is reserved for local workflows.")
+        raise HTTPException(422, "Cancellation is reserved for managed workflows.")
     event = event.model_copy(update={"environment": "external"})
     with db() as conn:
         collision = conn.execute("SELECT 1 FROM workflows WHERE id=? AND environment!='external'", (event.workflow_id,)).fetchone()
@@ -210,7 +229,7 @@ async def local_health():
         await local.client.check()
     except InferenceError as exc:
         status = exc.category
-    return dict(status=status, model=local.client.model, active=local.active, preview=local.preview)
+    return dict(status=status, provider=local.client.provider, model=local.client.model, active=local.active, preview=local.preview)
 
 
 @app.post("/api/local/launch", status_code=202)

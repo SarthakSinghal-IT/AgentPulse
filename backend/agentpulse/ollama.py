@@ -45,6 +45,8 @@ def metrics(frame):
 
 
 class Ollama:
+    provider = "ollama"
+
     def __init__(self, transport=None):
         self.model = os.getenv("AGENTPULSE_MODEL", "qwen3:4b").strip()
         self.timeout = min(3600, max(1, float(os.getenv("AGENTPULSE_TIMEOUT", "120"))))

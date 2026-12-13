@@ -9,3 +9,5 @@ frontend/dist/
 # Local source checkpoints
 .checkpoint/
 AgentPulse-*.bundle
+.env.*
+!.env.example

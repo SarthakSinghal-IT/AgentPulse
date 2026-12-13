@@ -18,8 +18,8 @@ export const pages=[
   ['replay','Execution Replay','Execution Replay','Step through recorded events without running the model.'],
   ['recovery','Recovery Intelligence','Recovery Intelligence','Follow each retry from the original failure to its outcome.'],
   ['copilot','AI Copilot','AI Copilot',''],
-  ['settings','Settings','Settings','Local workspace preferences and runtime information.'],
-  ['integrations','Integrations','Integrations','Connect a local model or send events from another application.'],
+  ['settings','Settings','Settings','Workspace preferences and runtime information.'],
+  ['integrations','Integrations','Integrations','Connect an inference model or send events from another application.'],
   ['home','AgentPulse','AgentPulse','']
 ]
 export function Brand(){

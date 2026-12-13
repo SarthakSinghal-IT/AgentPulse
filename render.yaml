@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: agentpulse-v6
+    runtime: python
+    branch: cloud-deploy
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install -r backend/requirements.txt && npm --prefix frontend ci --include=dev && npm --prefix frontend run build
+    startCommand: sh scripts/render-start.sh
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.2"
+      - key: NODE_VERSION
+        value: "24.22.0"
+      - key: AGENTPULSE_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AGENTPULSE_PASSWORD
+        sync: false
+      - key: AGENTPULSE_TIMEOUT
+        value: "120"
+      - key: AGENTPULSE_MAX_TOKENS
+        value: "1024"
