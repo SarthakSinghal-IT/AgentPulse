@@ -182,6 +182,31 @@ class CloudApp(unittest.TestCase):
         if self.module.dist.is_dir():
             self.assertIn('id="root"',self.c.get("/",headers=self.auth).text)
 
+    def test_judge_access(self):
+        import hashlib
+        self.enterContext(patch("backend.agentpulse.hosting.JUDGE_END", 4102444800))
+        self.enterContext(patch.object(self.module,"JUDGE_END",4102444800))
+        auth={"Authorization":"Basic test","origin":self.origin}
+        self.enterContext(patch("backend.agentpulse.hosting.JUDGE_HASH",hashlib.sha256(b"Basic test").hexdigest()))
+        self.module.judge_engine.client.transport=httpx.MockTransport(self.respond)
+        self.assertEqual(self.c.get("/judge/").status_code,401)
+        for path in ["/api/dashboard","/console","/api/external/agents"]:
+            self.assertEqual(self.c.get(path,headers=auth).status_code,401)
+        if self.module.dist.is_dir():
+            self.assertEqual(self.c.get("/judge/",headers=auth).status_code,200)
+            self.assertEqual(self.c.get("/judge/api/dashboard?environment=local").status_code,200)
+            with self.c.websocket_connect("/judge/ws",headers={"host":self.host,"origin":self.origin,"cookie":"__Host-ap-judge="+self.c.cookies["__Host-ap-judge"]}) as ws:
+                self.assertEqual(ws.receive_json()["event_type"],"connected")
+        path="/judge/api/local/launch"
+        self.assertEqual(self.c.post(path,headers=auth|{"origin":"https://other.example"}).status_code,403)
+        result=self.c.post(path,headers=auth,json={"task":"Design a checklist"})
+        self.assertEqual(result.status_code,202,result.text)
+        rid=result.json()["trace_id"]
+        self.assertNotIn(rid,self.c.get("/api/dashboard?environment=local",headers=self.auth).text)
+        self.assertIn(rid,self.c.get("/judge/api/dashboard?environment=local",headers=auth).text)
+        with patch("backend.agentpulse.hosting.JUDGE_END",0):
+            self.assertEqual(self.c.get("/judge/",headers=auth).status_code,403)
+
     def test_provider_retry_and_copilot(self):
         def run(ws,path,body):
             response=self.c.post(path,json=body,headers=self.auth|{"origin":self.origin})

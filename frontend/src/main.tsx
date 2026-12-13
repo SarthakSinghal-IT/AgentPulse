@@ -1,4 +1,4 @@
-import {publicDemo} from './provider'
+import {publicDemo,judgeMode} from './provider'
 import {gemini,hosted,loadProvider} from './provider'
 import {Brand,ThemeButton,pages,sections} from './navigation'
 import {currentGraph,streamMatches} from './evidence'
@@ -22,7 +22,7 @@ import './style.css'
 
 function getLocation() {
   const [key,id='']=location.hash.slice(1).split('/')
-  const page=pages.some(p=>p[0]===key)?key:'home'
+  const page=pages.some(p=>p[0]===key)?key:judgeMode()?'overview':'home'
   try {return {key:page,id:decodeURIComponent(id)}}
   catch {return {key:page,id:''}}
 }
@@ -35,6 +35,7 @@ function App(){
   }
   useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light'},[dark])
   const [env,setEnv]=useState<Environment>(()=>{
+    if(judgeMode())return 'local'
     if(publicDemo())return 'demo'
     const previous=sessionStorage.getItem('agentpulse-env')
     return previous==='local'||previous==='external'?previous:'demo'
@@ -92,6 +93,7 @@ function App(){
   const reload=()=>refresh(n=>n+1)
   function go(key:string,id=''){location.hash=key+(id?'/'+encodeURIComponent(id):'');setDialog(null);setMobile(false)}
   function switchEnv(next:Environment,page=route.key,id=''){
+    if(judgeMode())return
     if(publicDemo()&&next!=='demo')return
     if(!publicDemo())sessionStorage.setItem('agentpulse-env',next)
     if(next!==env){setRuntime('');setPreview(undefined);setHealth(undefined);setData(undefined);setNotice('');setConnected(false);setEnv(next)}
@@ -137,7 +139,7 @@ function App(){
     let debounce:number
     let closed=false
     function connect(){
-      ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+(publicDemo()?'/sample/ws':'/ws'))
+      ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+(judgeMode()?'/judge/ws':publicDemo()?'/sample/ws':'/ws'))
       ws.onopen=()=>{if(!closed){setConnected(true);reload()}}
       ws.onmessage=message=>{
         const event=JSON.parse(message.data) as Event
@@ -230,19 +232,20 @@ function App(){
           return <a href={'#'+key} title={label} aria-label={label} key={key} className={route.key===key?'active':''} aria-current={route.key===key?'page':undefined} onClick={()=>setMobile(false)}><Icon name={key} size={17}/><span>{label}</span>{key==='incidents'&&!!incidents.length&&<b>{incidents.length}</b>}</a>
         })}
       </section>)}</nav>
-      <a className="sidebar-bottom" href="#settings"><span className="workspace-icon">AP</span><span>{publicDemo()?'Public demo':hosted?'Hosted workspace':'Local workspace'}<small>AgentPulse v6</small></span><Icon name="right" size={14}/></a>
+      <a className="sidebar-bottom" href="#settings"><span className="workspace-icon">AP</span><span>{judgeMode()?'Judge workspace':publicDemo()?'Public demo':hosted?'Hosted workspace':'Local workspace'}<small>AgentPulse v6</small></span><Icon name="right" size={14}/></a>
     </aside>
     <div className="workspace">
       <header className="topbar">
         <div className="crumb"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Icon name="panel" size={18}/></button><span className="crumb-root">{section}</span><Icon name="right" size={13}/><strong>{current[1]}</strong></div>
         <div className="top-actions">
           <button className="search-button control" aria-label="Global search and command palette" onClick={()=>{setQuery('');setDialog('search')}}><Icon name="search" size={16}/><span>Search workspace</span><kbd>⌘ K</kbd></button>
-          <label className="control environment"><Icon name="layers" size={15}/><select aria-label="Environment" value={env} onChange={e=>switchEnv(e.target.value as Environment)}><option value="demo">Simulation</option>{!publicDemo()&&<><option value="local">{gemini?'Cloud AI · Gemini':'Local AI'}</option><option value="external">External telemetry</option></>}</select><Icon name="chevron" size={12}/></label>
+          {judgeMode()?<span className="control">Judge · Gemini</span>:<label className="control environment"><Icon name="layers" size={15}/><select aria-label="Environment" value={env} onChange={e=>switchEnv(e.target.value as Environment)}><option value="demo">Simulation</option>{!publicDemo()&&<><option value="local">{gemini?'Cloud AI · Gemini':'Local AI'}</option><option value="external">External telemetry</option></>}</select><Icon name="chevron" size={12}/></label>}
           {theme}<span className="system-state"><Dot tone={error?'red':connected?'green':'amber'}/>{error?'Degraded':connected?'Connected':'Reconnecting'}</span>
           <button className="icon-button notification" aria-label="Notifications" onClick={()=>setDialog('notifications')}><Icon name="bell" size={18}/>{!!incidents.length&&<i/>}</button>
         </div>
       </header>
       <main id="content" key={env+route.key}>
+        {judgeMode()&&<p className="demo-strip">Google Gemini processes your tasks. Other judges can see them. Avoid sensitive data. Judges share 10 runs per server session, including retries. <a href="/">Public simulation ↗</a></p>}
         {legacy&&<div className="error" role="alert">Backend version mismatch. Stop the existing server and run sh scripts/start.sh for V6 evidence.</div>}
         <div className="page-head"><div><div className="page-context"><span className="context-icon"><Icon name={route.key==='overview'?'pulse':route.key} size={15}/></span><span>{local?(gemini?'CLOUD AI · GEMINI':'LOCAL AI · OLLAMA'):env==='demo'?'SIMULATION ENVIRONMENT':'EXTERNAL TELEMETRY'}</span></div><h1 tabIndex={-1}>{current[2]}</h1><p>{current[3]}</p></div>
         <div className="page-actions">{env==='external'&&route.key!=='integrations'&&<button className="primary" onClick={()=>go('integrations')}>Add agent</button>}{show?<button className="control" onClick={()=>{if(document.fullscreenElement)void document.exitFullscreen();go('network')}}>Exit showcase</button>:<button className="control" aria-label="Showcase" onClick={present}><Icon name="network"/> Showcase</button>}<span className="live-label"><Dot tone={connected?'green':'amber'}/>{connected?'Live':'Connecting'}</span>{!show&&!['settings','integrations','traces','incidents'].includes(route.key)&&<Range value={minutes} onChange={setMinutes}/>}{local&&<button className="primary" disabled={busy||pending} onClick={()=>setDialog('create')}><Icon name="play" size={15}/>New workflow</button>}{env==='demo'&&<button className="primary"  disabled={busy||pending} onClick={()=>void launch()}><Icon name="play" size={15}/> Launch Workflow</button>}</div></div>
@@ -265,7 +268,8 @@ function App(){
         </div></div>}
         {data&&route.key==='agents'&&<AgentList data={data}/>}
         {data&&route.key==='workflows'&&<Workflows data={data} inspect={id=>{setTopologyId(id);go('network')}}/>}
-        {publicDemo() && route.key==='integrations'&&<Panel title="Integrations" sub="Public simulation"><div className="detail-body">Explore simulated runs in <a href="#traces">Traces</a>. External telemetry and live models require <a href="/console#integrations">operator sign-in</a>.</div></Panel>}
+        {judgeMode()&&route.key==='integrations'&&<Panel title="Integrations"><p>Only operators can manage external agents.</p></Panel>}
+        {publicDemo() && !judgeMode() && route.key==='integrations' &&<Panel title="Integrations" sub="Public simulation"><div className="detail-body">Explore simulated runs in <a href="#traces">Traces</a>. External telemetry and live models require <a href="/console#integrations">operator sign-in</a>.</div></Panel>}
         {!publicDemo()&&route.key==='integrations'&&<Integrations inspect={id=>switchEnv('external','traces/search',id)}/>}
         {error&&<div className="error" role="alert">{error} <button className="link" onClick={reload}>Retry</button></div>}
         {!data&&!error&&<Panel title="Connecting to telemetry"><Empty>Loading workspace…</Empty></Panel>}

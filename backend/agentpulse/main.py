@@ -25,8 +25,15 @@ from tempfile import TemporaryDirectory
 
 clients = set()
 sample_clients = set()
+from contextvars import ContextVar
+from .hosting import JUDGE_END
+import time
+judging = ContextVar("judging",default=False)
+judge_clients = set()
+
 
 def subscribers():
+    if judging.get(): return judge_clients
     return sample_clients if sample_db.get() else clients
 
 async def publish(payload):
@@ -41,6 +48,11 @@ sample_demo = Demo(publish)
 def simulator():
     return sample_demo if sample_db.get() else demo
 local = Local(publish)
+judge_engine = Local(publish)
+
+def engine():
+    return judge_engine if judging.get() else local
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -57,6 +69,12 @@ async def lifespan(app):
     seed()
     with TemporaryDirectory() as folder:
         if hosted():
+            app.state.judge_path = str(Path(folder) / "judge.db")
+            token = sample_db.set(app.state.judge_path)
+            try:
+                initialize()
+            finally:
+                sample_db.reset(token)
             app.state.sample_path = str(Path(folder) / "sample.db")
             token = sample_db.set(app.state.sample_path)
             try:
@@ -65,6 +83,7 @@ async def lifespan(app):
             finally:
                 sample_db.reset(token)
         yield
+        await judge_engine.cancel()
         await sample_demo.stop()
     await local.cancel()
     await demo.stop()
@@ -79,6 +98,14 @@ if hosted():
             self.app = app
 
         async def __call__(self,scope,receive,send):
+            if scope.get("path","").startswith("/judge/"):
+                token = sample_db.set(scope["app"].state.judge_path)
+                flag = judging.set(True)
+                try:
+                    return await self.app(scope,receive,send)
+                finally:
+                    judging.reset(flag)
+                    sample_db.reset(token)
             if scope.get("path","").startswith("/sample/"):
                 token = sample_db.set(scope["app"].state.sample_path)
                 try:
@@ -264,37 +291,37 @@ class LocalLaunch(BaseModel):
 async def local_health():
     status = "ready"
     try:
-        await local.client.check()
+        await engine().client.check()
     except InferenceError as exc:
         status = exc.category
-    return dict(status=status, provider=local.client.provider, model=local.client.model, active=local.active, preview=local.preview)
+    return dict(status=status, provider=engine().client.provider, model=engine().client.model, active=engine().active, preview=engine().preview)
 
 
 @app.post("/api/local/launch", status_code=202)
 async def local_launch(body: LocalLaunch):
     if not body.task.strip():
         raise HTTPException(422, "Enter a task.")
-    return {"trace_id": await local.launch(body.task.strip(), key=body.request_id, failure=body.failure.model_dump() if body.failure else None)}
+    return {"trace_id": await engine().launch(body.task.strip(), key=body.request_id, failure=body.failure.model_dump() if body.failure else None)}
 
 
 @app.post("/api/local/retry/{trace_id}", status_code=202)
 async def local_retry(trace_id: str):
-    return {"trace_id": await local.launch(original=trace_id)}
+    return {"trace_id": await engine().launch(original=trace_id)}
 
 
 @app.post("/api/local/{trace_id}/cancel")
 async def local_cancel(trace_id: str):
-    if local.active != trace_id:
+    if engine().active != trace_id:
         raise HTTPException(409, "This workflow is no longer active.")
-    await local.cancel()
+    await engine().cancel()
     return {"status": "cancelled"}
 
 
 @app.post("/api/local/{trace_id}/inject")
 async def local_inject(trace_id: str):
-    if local.active != trace_id or local.injected:
+    if engine().active != trace_id or engine().injected:
         raise HTTPException(409, "No eligible active step.")
-    local.injected = True
+    engine().injected = True
     return {"status": "queued"}
 
 
@@ -462,6 +489,9 @@ async def stream(ws: WebSocket):
     try:
         await ws.send_json({"event_type": "connected"})
         while True:
+            if judging.get() and time.time() >= JUDGE_END:
+                await ws.close(code=1008)
+                break
             delivery = asyncio.create_task(queue.get())
             done, _ = await asyncio.wait((receive, delivery), timeout=20, return_when=asyncio.FIRST_COMPLETED)
             if receive in done:
@@ -493,10 +523,12 @@ if hosted():
         ("traces",traces),("traces/{trace_id}",trace),("incidents",incidents),
         ("agents",agents),("workflows",workflows)
     ):
+        app.add_api_route("/judge/api/"+route,handler,methods=["GET"],include_in_schema=False)
         app.add_api_route("/sample/api/"+route,handler,methods=["GET"],include_in_schema=False)
     for route, handler in (("launch",launch),("inject",inject),("retry/{trace_id}",retry),("reset",reset)):
         app.add_api_route("/sample/api/demo/"+route,handler,methods=["POST"],include_in_schema=False)
     app.add_api_route("/sample/api/incidents/{incident_id}",change_incident,methods=["PATCH"],include_in_schema=False)
+    app.add_api_route("/judge/api/incidents/{incident_id}",change_incident,methods=["PATCH"],include_in_schema=False)
     app.add_api_websocket_route("/sample/ws",stream)
 
     @app.post("/sample/api/copilot",include_in_schema=False)
@@ -505,8 +537,37 @@ if hosted():
             raise HTTPException(403,"Simulation only")
         return await copilot(body)
 
+    app.add_api_websocket_route("/judge/ws",stream)
+    app.add_api_route("/judge/api/local/health",local_health,methods=["GET"],include_in_schema=False)
+    app.add_api_route("/judge/api/local/{trace_id}/inject",local_inject,methods=["POST"],include_in_schema=False)
+    app.add_api_route("/judge/api/local/{trace_id}/cancel",local_cancel,methods=["POST"],include_in_schema=False)
+
+    def judge_budget():
+        if judge_engine.client.provider != "gemini":
+            raise HTTPException(503,"Gemini is unavailable")
+        with db() as conn:
+            if conn.execute("SELECT count(*) FROM local_runs").fetchone()[0] >= 10:
+                raise HTTPException(429,"Judge session limit reached. Explore the public simulation.")
+
+    @app.post("/judge/api/local/launch",status_code=202,include_in_schema=False)
+    async def judge_launch(body: LocalLaunch):
+        judge_budget()
+        return await local_launch(body)
+
+    @app.post("/judge/api/local/retry/{trace_id}",status_code=202,include_in_schema=False)
+    async def judge_retry(trace_id:str):
+        judge_budget()
+        return await local_retry(trace_id)
+
+    @app.post("/judge/api/copilot",include_in_schema=False)
+    async def judge_copilot(body: Question):
+        if body.use_model or body.environment!="local":
+            raise HTTPException(403,"Only rule-based diagnostics are available")
+        return await copilot(body)
+
 dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if dist.is_dir():
+    @app.get("/judge/", include_in_schema=False)
     @app.get("/console", include_in_schema=False)
     def console():
         return FileResponse(dist / "index.html")

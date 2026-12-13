@@ -13,3 +13,5 @@ export async function loadProvider(){
 }
 
 export function publicDemo(){return hosted && location.pathname!=='/console'}
+
+export function judgeMode(){return hosted && location.pathname==='/judge/'}
