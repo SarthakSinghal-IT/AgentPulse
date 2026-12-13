@@ -57,6 +57,7 @@ class Event(BaseModel):
     environment: Literal["demo", "local", "external"] = "external"
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS external_keys (agent_id TEXT PRIMARY KEY, digest TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS fault_plans (trace_id TEXT PRIMARY KEY, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS local_runs (
     trace_id TEXT PRIMARY KEY, task TEXT NOT NULL, model TEXT NOT NULL,
@@ -117,6 +118,10 @@ def ingest(conn, event):
         payload["output_tokens"] = event.metadata.get("eval_count")
         if event.metadata.get("duration_unknown"):
             payload["duration_ms"] = None
+    if event.environment == "external" and isinstance(event.metadata.get("reported_usage"), list):
+        for field in ("input_tokens", "output_tokens"):
+            if field not in (event.metadata["reported_usage"] or []):
+                payload[field] = None
     ts = event.timestamp.astimezone(timezone.utc).isoformat(timespec="milliseconds")
     payload["timestamp"] = ts
     if not conn.execute("INSERT OR IGNORE INTO telemetry VALUES (?,?,?,?,?)",

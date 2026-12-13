@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from .recovery import recoveries, attach_recoveries
 from .local import Local, interrupt_stale, ORDER
 from .ollama import InferenceError
+from .external import routes
 from .hosting import HostedAccess, hosted
 from .demo import Demo, REQUESTS, seed
 from .read import WORKFLOWS, dataset, diagnose
@@ -48,6 +49,8 @@ async def lifespan(app):
     await demo.stop()
 
 app = FastAPI(title="AgentPulse", version="6.0", lifespan=lifespan)
+
+app.include_router(routes(publish))
 
 if hosted():
     app.add_middleware(HostedAccess)

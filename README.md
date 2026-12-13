@@ -168,3 +168,30 @@ page=$(.venv/bin/python -m tests.browser)
 python3 -m tests.qt_browser "$page" 1280 720
 python3 -m tests.qt_browser "$page" 390 844
 ```
+
+## Connect an external Python agent
+
+Open **Integrations → External agents**, give the agent a name, then choose **Add agent**. Copy its one-time key into your agent's secret store as `AGENTPULSE_AGENT_KEY`. Set `AGENTPULSE_URL` to the AgentPulse origin, e.g. `https://agentpulse-v6.onrender.com` or `http://127.0.0.1:8000` for development. Download [agentpulse.py](sdk/agentpulse.py) next to your script. Python 3.10+ needs no extra packages.
+
+Wrap an existing synchronous or coroutine function after defining it, before the first call.
+
+```python
+from agentpulse import monitor
+
+run_agent = monitor(run_agent)
+```
+
+Call your function normally. Each call produces one external workflow with a single span. To include actual usage, use the following alternative with your provider's field names. Omit unavailable counts. For streaming, consume the stream inside the context.
+
+```python
+from agentpulse import track
+
+with track() as usage:
+    result = run_agent(task)
+    usage["input_tokens"] = result.usage.input_tokens
+    usage["output_tokens"] = result.usage.output_tokens
+```
+
+Open **External Telemetry → Traces** or click the agent's run count. The SDK reports elapsed time, status, optional counts and exception class. Arguments, results and exception messages stay in your app. Token totals sum only reported values. The SDK supplies no cost estimates. Delivery is best effort with a five-second request timeout. A dropped finish event or process crash can leave a run open. Run and retry the agent in its original system. Existing Codex or other desktop chats are not imported automatically.
+
+The authenticated dashboard registers and lists agents at `/api/external/agents`. Only the key digest persists. The key grants write access to `POST /api/external/runs` for that agent alone. Send a Bearer header, a fresh UUID as `run_id` and status `running`, then the same ID with `success` or `failed` and measured `duration_ms`. Duplicate delivery is ignored. Use **Revoke** to disable future reports without deleting history. Register again for a new key. Free Render storage resets can invalidate keys. Keep the dashboard password separate from all agent credentials.

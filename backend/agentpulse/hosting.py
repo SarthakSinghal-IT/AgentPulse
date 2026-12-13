@@ -45,7 +45,9 @@ class HostedAccess:
             return await self.app(scope, receive, send)
         if not host_ok or (origins and not origin_ok) or headers.get("sec-fetch-site") == "cross-site" and scope["method"] not in ("GET","HEAD"):
             return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
-        if not basic:
+        # The dedicated ingestion route validates its own scoped Bearer key.
+        agent_post = scope["path"] == "/api/external/runs" and scope["method"] == "POST"
+        if not basic and not agent_post:
             return await PlainTextResponse("Authentication required", 401, headers={
                 "WWW-Authenticate": 'Basic realm="AgentPulse"', "Cache-Control": "no-store"
             })(scope, receive, send)
